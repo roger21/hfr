@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name          [HFR] Liens explicites mod_r21
-// @version       4.0.2
+// @version       4.0.3
 // @namespace     roger21.free.fr
 // @description   Remplace le texte des liens vers la racine du forum, les topics ou les catégories par le nom du forum, du topic ou de la catégorie avec la page.
 // @icon          data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAAilBMVEX%2F%2F%2F8AAADxjxvylSrzmzf5wYLzmjb%2F9er%2F%2Fv70nj32q1b5woT70qT82rT827b%2F%2B%2FjxkSHykybykyfylCjylCnzmDDzmjX0nTv1o0b1qFH2qVL2qlT3tGn4tmz4uHD4uXL5vHf83Lf83Lj937394MH%2B587%2B69f%2F8%2BX%2F8%2Bf%2F9On%2F9uz%2F%2BPH%2F%2BvT%2F%2FPmRE1AgAAAAwElEQVR42s1SyRbCIAysA7W2tdZ93%2Ff1%2F39PEtqDEt6rXnQOEMhAMkmC4E9QY9j9da1OkP%2BtTiBo1caOjGisDLRDANCk%2FVIHwwkBZGReh9avnGj2%2FWFg%2Feg5hD1bLZTwqdgU%2FlTSdrqZJWN%2FKImPOnGjiBJKhYqMvikxtlhLNTuz%2FgkxjmJRRza5mbcXpbz4zldLJ0lVEBY5nRL4CJx%2FMEfXE4L9j4Qr%2BZakpiandMpX6FO7%2FaPxxUTJI%2FsJ4cd4AoSOBgZnPvgtAAAAAElFTkSuQmCC
@@ -36,9 +36,11 @@ with this program. If not, see <https://www.gnu.org/licenses/agpl.txt>.
 
 */
 
-// $Rev: 5210 $
+// $Rev: 5229 $
 
 // historique :
+// 4.0.3 (24/11/2026) :
+// - ajout de la gestion des listes de topics filtrées (jv et mobiles)
 // 4.0.2 (08/11/2026) :
 // - ajout de la gestion des liens vers les topics en mode impression
 // 4.0.1 (05/11/2026) :
@@ -181,6 +183,22 @@ with this program. If not, see <https://www.gnu.org/licenses/agpl.txt>.
 // - désactivation du message d'erreur XML dans la toyolib
 // - ajout d'un .1 sur le numero de version
 // - suppression des lignes vides en bas
+
+/* ------------------------------ */
+/* filtres des cats jv et mobiles */
+/* ------------------------------ */
+
+const catfilters = {
+  // Jeux Video
+  "5": {
+    "2": "Jeux Video",
+  },
+  // Technologies Mobiles
+  "23": {
+    "4": "Android",
+    "5": "Windows",
+  },
+};
 
 /* ------------------------------- */
 /* liste des cats et des sous-cats */
@@ -815,18 +833,29 @@ function parse_hfr(p_url) {
     else {
       let l_cats = l_parsed_hfr.directory.match(/^\/hfr\/([^\/]+)\/(?:([^\/]+)\/)?$/);
       if(l_cats !== null) {
+
+        // DEBUG
+        //console.log(script_name, "l_cats", l_cats, l_cats.length);
+
         l_parsed_hfr.cat = cat2id[l_cats[1]];
         if(l_parsed_hfr.cat) {
           l_parsed_hfr.scat = typeof l_cats[2] !== "undefined" ?
             scat2id[l_parsed_hfr.cat][l_cats[2]] : null;
           let l_sujet =
-            l_parsed_hfr.file.match(/^([\w-]*)sujet[_-]([0-9]+)(?:_([0-9]+))?.htm$/);
+            l_parsed_hfr.file.match(/^([\w-]*)sujet(_filtre-([0-9])+)?[_-]([0-9]+)(?:_([0-9]+))?.htm$/);
           if(l_sujet !== null) {
+
+            // DEBUG
+            //console.log(script_name, "l_sujet", l_sujet, l_sujet.length);
+
             if(l_sujet[1] === "liste_") {
-              l_parsed_hfr.page = " page " + l_sujet[2];
+              if(typeof l_sujet[2] !== "undefined") {
+                l_parsed_hfr.catfilter = catfilters[l_parsed_hfr.cat][l_sujet[3]];
+              }
+              l_parsed_hfr.page = " page " + l_sujet[4];
             } else {
-              l_parsed_hfr.topic = l_parsed_hfr.cat + "_" + l_sujet[2];
-              l_parsed_hfr.page = " page " + l_sujet[3];
+              l_parsed_hfr.topic = l_parsed_hfr.cat + "_" + l_sujet[4];
+              l_parsed_hfr.page = " page " + l_sujet[5];
             }
             l_parsed_hfr.ok = true;
           }
@@ -933,7 +962,12 @@ for(let link of links) {
   }
   // lien de type catégorie (liste de topics)
   else {
-    link.textContent = "Liste des sujets de la" + cat_text + page_text;
+    if(link_url.catfilter) {
+      link.textContent = "Liste filtrée sur «\u202f" + link_url.catfilter +
+        "\u202f» des sujets de la" + cat_text + page_text;
+    } else {
+      link.textContent = "Liste des sujets de la" + cat_text + page_text;
+    }
   }
 }
 
