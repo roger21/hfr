@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name          [HFR] Remove Target Blank
-// @version       1.5.2
+// @version       1.5.3
 // @namespace     roger21.free.fr
 // @description   Permet de mettre en évidence les liens ayant un attribut « target="_blank" » et de supprimer cet attribut sur les types de liens configurés.
 // @icon          data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAAilBMVEX%2F%2F%2F8AAADxjxvylSrzmzf5wYLzmjb%2F9er%2F%2Fv70nj32q1b5woT70qT82rT827b%2F%2B%2FjxkSHykybykyfylCjylCnzmDDzmjX0nTv1o0b1qFH2qVL2qlT3tGn4tmz4uHD4uXL5vHf83Lf83Lj937394MH%2B587%2B69f%2F8%2BX%2F8%2Bf%2F9On%2F9uz%2F%2BPH%2F%2BvT%2F%2FPmRE1AgAAAAwElEQVR42s1SyRbCIAysA7W2tdZ93%2Ff1%2F39PEtqDEt6rXnQOEMhAMkmC4E9QY9j9da1OkP%2BtTiBo1caOjGisDLRDANCk%2FVIHwwkBZGReh9avnGj2%2FWFg%2Feg5hD1bLZTwqdgU%2FlTSdrqZJWN%2FKImPOnGjiBJKhYqMvikxtlhLNTuz%2FgkxjmJRRza5mbcXpbz4zldLJ0lVEBY5nRL4CJx%2FMEfXE4L9j4Qr%2BZakpiandMpX6FO7%2FaPxxUTJI%2FsJ4cd4AoSOBgZnPvgtAAAAAElFTkSuQmCC
@@ -37,9 +37,15 @@ with this program. If not, see <https://www.gnu.org/licenses/agpl.txt>.
 
 */
 
-// $Rev: 5210 $
+// $Rev: 5246 $
 
 // historique :
+// 1.5.3 (22/12/2026) :
+// - prise en compte de la cat prive
+// - prise en compte de la page en mode impression
+// - correction de la comparaison des topics et des pages (null !== null :o)
+// - correction de la détection des permaliens
+// - prise en compte des miniliens avec paramètres
 // 1.5.2 (08/11/2026) :
 // - distinction entre les recherches filtrées et non filtrées pour la prise en compte ->
 // de la page
@@ -135,6 +141,7 @@ let last_types;
 let last_visual;
 let topic_id;
 let topic_page;
+let topic_print;
 let starts_with_hash;
 let color_message_1;
 let color_message_2;
@@ -145,39 +152,49 @@ let color_moderation;
 /* fonction d'identification du topic et de la page à partir de l'URL */
 /* ------------------------------------------------------------------ */
 
-// retourne [topic_id, topic_page, ]
+// retourne [topic_id, topic_page, topic_print, ]
 // topic_id = catid_topicid
 function get_topic_data(p_url) {
   // URL de recherche
-  let l_r = /^https:\/\/forum\.hardware\.fr\/forum2\.php\?post=([0-9]+).*&cat=([0-9]+)&.*&page=([0-9]+)&.*$/.exec(p_url);
+  let l_r = /^https:\/\/forum\.hardware\.fr\/forum2\.php\?post=([0-9]+).*&cat=([0-9]+|prive)&.*&page=([0-9]+)&.*$/.exec(p_url);
   if(l_r !== null) {
     if(p_url.includes("&filter=1")) {
       // la page n'a pas de sens sur l'URL de recherche filtrée
-      return [l_r[2] + "_" + l_r[1], null, ];
+      return [l_r[2] + "_" + l_r[1], null, null, ];
     }
-    return [l_r[2] + "_" + l_r[1], l_r[3], ];
+    return [l_r[2] + "_" + l_r[1], l_r[3], null, ];
   }
   // URL à paramètres
-  let l_p = /^https:\/\/forum\.hardware\.fr\/forum2\.php\?.*&cat=([0-9]+).*&post=([0-9]+).*&page=([0-9]+)&.*$/.exec(p_url);
+  let l_p = /^https:\/\/forum\.hardware\.fr\/forum2\.php\?.*&cat=([0-9]+|prive).*&post=([0-9]+).*&page=([0-9]+)&.*$/.exec(p_url);
   if(l_p !== null) {
     if(p_url.includes("&print=1&")) {
-      // mode impression, la page n'est pas prise en compte
-      return [l_p[1] + "_" + l_p[2], null, ];
+      // mode impression
+      return [l_p[1] + "_" + l_p[2], l_p[3], true, ];
     }
-    return [l_p[1] + "_" + l_p[2], l_p[3], ];
+    return [l_p[1] + "_" + l_p[2], l_p[3], null, ];
   }
   // URL permalien
-  let l_e = /^https:\/\/forum\.hardware\.fr\/forum2\.php\?.*&cat=([0-9]+).*&post=([0-9]+)&.*$/.exec(p_url);
+  let l_e = /^https:\/\/forum\.hardware\.fr\/forum2\.php\?(?:config=hfr\.inc&)?cat=([0-9]+)&post=([0-9]+)&numreponse=[0-9]+$/.exec(p_url);
   if(l_e !== null) {
-    return [l_e[1] + "_" + l_e[2], null, ];
+    return [l_e[1] + "_" + l_e[2], null, null, ];
+  }
+  // URL minilien avec paramètres
+  let l_m = /^https:\/\/forum\.hardware\.fr\/forum2\.php\?(?:config=hfr\.inc&)?cat=([0-9]+)&post=([0-9]+)$/.exec(p_url);
+  if(l_m !== null) {
+    return [l_m[1] + "_" + l_m[2], "1", null, ];
+  }
+  // URL minilien avec paramètres et page
+  let l_i = /^https:\/\/forum\.hardware\.fr\/forum2\.php\?(?:config=hfr\.inc&)?cat=([0-9]+)&post=([0-9]+)&page=([0-9]+)$/.exec(p_url);
+  if(l_i !== null) {
+    return [l_i[1] + "_" + l_i[2], l_i[3], null, ];
   }
   // URL verbeuse
   let l_v = /^https:\/\/forum\.hardware\.fr\/hfr\/([^\/]+)\/(?:[^\/]+\/)?.*sujet_([0-9]+)_([0-9]+)\.htm.*$/.exec(p_url);
   if(l_v !== null) {
-    return [cat2id[l_v[1]] + "_" + l_v[2], l_v[3], ];
+    return [cat2id[l_v[1]] + "_" + l_v[2], l_v[3], null, ];
   }
   // pas un topic
-  return [null, null, ];
+  return [null, null, null, ];
 }
 
 /* ------------------------------------------------- */
@@ -198,7 +215,6 @@ function restore_links() {
 // suppression de l'attribut « target="_blank" » dans les liens à l'intérieur des posts
 function update_links() {
   if(rtb_types !== "aucun") {
-
     // l_starts_with
     let l_starts_with = ""; // tous
     if(rtb_types === "forum") {
@@ -207,43 +223,38 @@ function update_links() {
     if(rtb_types === "hash") {
       l_starts_with = starts_with_hash; // hash
     }
-
-    // DEBUG
-    //console.log(script_name, "update_links", rtb_types, "l_starts_with", l_starts_with);
-
     // traitement des liens
-    let l_links = document.getElementById("mesdiscussions").querySelectorAll(
+    const l_links = document.getElementById("mesdiscussions").querySelectorAll(
       "table.messagetable td.messCase2 div[id^=\"para\"] a.cLink[target=\"_blank\"]");
     for(let l_link of l_links) {
-
       // tous, forum ou hash (avec l_starts_with)
       if(rtb_types === "tous" || rtb_types === "forum" || rtb_types === "hash") {
-
         if(l_link.href.startsWith(l_starts_with)) {
           l_link.removeAttribute("target");
           l_link.setAttribute("hfr_removed_target_blank", "hfr_removed_target_blank");
-
-          // DEBUG
-          //console.log(script_name, "update_links", rtb_types, "removed 1", l_link.href);
-
         }
       }
-
-      // page ou topic (avec topic_id et topic_page)
+      // page ou topic (avec topic_id, topic_page et topic_print)
       else {
+        const [l_topic_id, l_topic_page, l_topic_print, ] = get_topic_data(l_link.href);
 
-        let l_topic_id, l_topic_page;
-        [l_topic_id, l_topic_page, ] = get_topic_data(l_link.href);
+        // DEBUG
+        //console.log(script_name,
+        //  "l_link", l_link.href,
+        //  "l_topic_id", l_topic_id,
+        //  "l_topic_page", l_topic_page,
+        //  "l_topic_print", l_topic_print);
 
         if((rtb_types === "page" &&
-            topic_id === l_topic_id && topic_page === l_topic_page) ||
-          (rtb_types === "topic" && topic_id === l_topic_id)) {
+            topic_id !== null && topic_page !== null &&
+            topic_id === l_topic_id &&
+            topic_page === l_topic_page &&
+            topic_print === l_topic_print) ||
+          (rtb_types === "topic" &&
+            topic_id !== null &&
+            topic_id === l_topic_id)) {
           l_link.removeAttribute("target");
           l_link.setAttribute("hfr_removed_target_blank", "hfr_removed_target_blank");
-
-          // DEBUG
-          //console.log(script_name, "update_links", rtb_types, "removed 2", l_link.href);
-
         }
       }
     }
@@ -444,25 +455,29 @@ Promise.all([
   }
 
   // DEBUG
-  //console.log(script_name, "color_message_1", color_message_1,
+  //console.log(script_name,
+  //  "color_message_1", color_message_1,
   //  "color_message_2", color_message_2,
   //  "color_citation", color_citation,
   //  "color_moderation", color_moderation);
 
   // configuration des variables globales
-  let current_page = window.location.href;
-  // topic_id et topic_page
-  [topic_id, topic_page, ] = get_topic_data(current_page);
+  const current_page = window.location.href;
+  // topic_id, topic_page et topic_print
+  [topic_id, topic_page, topic_print, ] = get_topic_data(current_page);
   // starts_with_hash
   let hash_index = current_page.indexOf("#");
+  starts_with_hash = current_page + "#";
   if(hash_index !== -1) {
     starts_with_hash = current_page.substring(0, hash_index + 1);
-  } else {
-    starts_with_hash = current_page + "#";
   }
 
   // DEBUG
-  //console.log(script_name, "topic_id", topic_id, "topic_page", topic_page);
+  //console.log(script_name,
+  //  "page", current_page,
+  //  "topic_id", topic_id,
+  //  "topic_page", topic_page,
+  //  "topic_print", topic_print);
 
   update_links();
   update_visual();

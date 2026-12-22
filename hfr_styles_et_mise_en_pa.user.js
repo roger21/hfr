@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name          [HFR] Styles et mise en page
-// @version       1.5.1
+// @version       1.5.2
 // @namespace     roger21.free.fr
 // @description   Permet de supprimer les pieds de page et certains éléments en haut des pages, agrandir la taille de la réponse rapide et la hauteur de la réponse normale, reconvertir certains liens en images dans les quotes, mettre en évidence les liens ayant un attribut « target="_blank" », supprimer cet attribut sur les types de liens configurés, homogénéiser l'affichage des images et des smileys, corriger l'alignement vertical de la ligne du sujet, améliorer l'alignement vertical des éléments de la barre d'outils des posts et désactiver le surlignage des cibles des liens en « fragments de texte » (le tout étant configurable et désactivé par défaut).
 // @icon          data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAAilBMVEX%2F%2F%2F8AAADxjxvylSrzmzf5wYLzmjb%2F9er%2F%2Fv70nj32q1b5woT70qT82rT827b%2F%2B%2FjxkSHykybykyfylCjylCnzmDDzmjX0nTv1o0b1qFH2qVL2qlT3tGn4tmz4uHD4uXL5vHf83Lf83Lj937394MH%2B587%2B69f%2F8%2BX%2F8%2Bf%2F9On%2F9uz%2F%2BPH%2F%2BvT%2F%2FPmRE1AgAAAAwElEQVR42s1SyRbCIAysA7W2tdZ93%2Ff1%2F39PEtqDEt6rXnQOEMhAMkmC4E9QY9j9da1OkP%2BtTiBo1caOjGisDLRDANCk%2FVIHwwkBZGReh9avnGj2%2FWFg%2Feg5hD1bLZTwqdgU%2FlTSdrqZJWN%2FKImPOnGjiBJKhYqMvikxtlhLNTuz%2FgkxjmJRRza5mbcXpbz4zldLJ0lVEBY5nRL4CJx%2FMEfXE4L9j4Qr%2BZakpiandMpX6FO7%2FaPxxUTJI%2FsJ4cd4AoSOBgZnPvgtAAAAAElFTkSuQmCC
@@ -37,9 +37,18 @@ with this program. If not, see <https://www.gnu.org/licenses/agpl.txt>.
 
 */
 
-// $Rev: 5210 $
+// $Rev: 5246 $
 
 // historique :
+// 1.5.2 (22/12/2026) :
+// - prise en compte de la cat prive pour la suppression des « target="_blank" »
+// - prise en compte de la page en mode impression pour la suppression des ->
+// « target="_blank" »
+// - correction de la comparaison des topics et des pages (null !== null :o) ->
+//  pour la suppression des « target="_blank" »
+// - correction de la détection des permaliens pour la suppression des « target="_blank" »
+// - prise en compte des miniliens avec paramètres pour la suppression des ->
+// « target="_blank" »
 // 1.5.1 (08/11/2026) :
 // - distinction entre les recherches filtrées et non filtrées pour la prise en compte ->
 // de la page pour la suppression des « target="_blank" »
@@ -277,39 +286,49 @@ const cat2id = {
   "Setietprojetsdistribues": "9",
 };
 
-// retourne [topic_id, topic_page, ]
+// retourne [topic_id, topic_page, topic_print, ]
 // topic_id = catid_topicid
 function get_topic_data(p_url) {
   // URL de recherche
-  let l_r = /^https:\/\/forum\.hardware\.fr\/forum2\.php\?post=([0-9]+).*&cat=([0-9]+)&.*&page=([0-9]+)&.*$/.exec(p_url);
+  let l_r = /^https:\/\/forum\.hardware\.fr\/forum2\.php\?post=([0-9]+).*&cat=([0-9]+|prive)&.*&page=([0-9]+)&.*$/.exec(p_url);
   if(l_r !== null) {
     if(p_url.includes("&filter=1")) {
       // la page n'a pas de sens sur l'URL de recherche filtrée
-      return [l_r[2] + "_" + l_r[1], null, ];
+      return [l_r[2] + "_" + l_r[1], null, null, ];
     }
-    return [l_r[2] + "_" + l_r[1], l_r[3], ];
+    return [l_r[2] + "_" + l_r[1], l_r[3], null, ];
   }
   // URL à paramètres
-  let l_p = /^https:\/\/forum\.hardware\.fr\/forum2\.php\?.*&cat=([0-9]+).*&post=([0-9]+).*&page=([0-9]+)&.*$/.exec(p_url);
+  let l_p = /^https:\/\/forum\.hardware\.fr\/forum2\.php\?.*&cat=([0-9]+|prive).*&post=([0-9]+).*&page=([0-9]+)&.*$/.exec(p_url);
   if(l_p !== null) {
     if(p_url.includes("&print=1&")) {
-      // mode impression, la page n'est pas prise en compte
-      return [l_p[1] + "_" + l_p[2], null, ];
+      // mode impression
+      return [l_p[1] + "_" + l_p[2], l_p[3], true, ];
     }
-    return [l_p[1] + "_" + l_p[2], l_p[3], ];
+    return [l_p[1] + "_" + l_p[2], l_p[3], null, ];
   }
   // URL permalien
-  let l_e = /^https:\/\/forum\.hardware\.fr\/forum2\.php\?.*&cat=([0-9]+).*&post=([0-9]+)&.*$/.exec(p_url);
+  let l_e = /^https:\/\/forum\.hardware\.fr\/forum2\.php\?(?:config=hfr\.inc&)?cat=([0-9]+)&post=([0-9]+)&numreponse=[0-9]+$/.exec(p_url);
   if(l_e !== null) {
-    return [l_e[1] + "_" + l_e[2], null, ];
+    return [l_e[1] + "_" + l_e[2], null, null, ];
+  }
+  // URL minilien avec paramètres
+  let l_m = /^https:\/\/forum\.hardware\.fr\/forum2\.php\?(?:config=hfr\.inc&)?cat=([0-9]+)&post=([0-9]+)$/.exec(p_url);
+  if(l_m !== null) {
+    return [l_m[1] + "_" + l_m[2], "1", null, ];
+  }
+  // URL minilien avec paramètres et page
+  let l_i = /^https:\/\/forum\.hardware\.fr\/forum2\.php\?(?:config=hfr\.inc&)?cat=([0-9]+)&post=([0-9]+)&page=([0-9]+)$/.exec(p_url);
+  if(l_i !== null) {
+    return [l_i[1] + "_" + l_i[2], l_i[3], null, ];
   }
   // URL verbeuse
   let l_v = /^https:\/\/forum\.hardware\.fr\/hfr\/([^\/]+)\/(?:[^\/]+\/)?.*sujet_([0-9]+)_([0-9]+)\.htm.*$/.exec(p_url);
   if(l_v !== null) {
-    return [cat2id[l_v[1]] + "_" + l_v[2], l_v[3], ];
+    return [cat2id[l_v[1]] + "_" + l_v[2], l_v[3], null, ];
   }
   // pas un topic
-  return [null, null, ];
+  return [null, null, null, ];
 }
 
 /* ---------------------------------------------------------- */
@@ -1364,9 +1383,9 @@ Promise.all([
   // suppression de l'attribut « target="_blank" » dans les liens
   if(smp_target_blank !== "aucun") {
     // configuration des variables
-    let current_page = window.location.href;
-    // topic_id et topic_page
-    let [topic_id, topic_page, ] = get_topic_data(current_page);
+    const current_page = window.location.href;
+    // topic_id, topic_page et topic_print
+    const [topic_id, topic_page, topic_print, ] = get_topic_data(current_page);
     // starts_with
     let starts_with = ""; // tous
     if(smp_target_blank === "forum") {
@@ -1381,7 +1400,7 @@ Promise.all([
       starts_with = starts_with_hash; // hash
     }
     // traitement des liens
-    let links = document.getElementById("mesdiscussions").querySelectorAll(
+    const links = document.getElementById("mesdiscussions").querySelectorAll(
       "table.messagetable td.messCase2 div[id^=\"para\"] a.cLink[target=\"_blank\"]");
     for(let link of links) {
       // tous, forum ou hash (avec starts_with)
@@ -1392,12 +1411,17 @@ Promise.all([
           link.removeAttribute("target");
         }
       }
-      // page ou topic (avec topic_id et topic_page)
+      // page ou topic (avec topic_id, topic_page et topic_print)
       else {
-        let [link_topic_id, link_topic_page, ] = get_topic_data(link.href);
+        const [l_topic_id, l_topic_page, l_topic_print, ] = get_topic_data(link.href);
         if((smp_target_blank === "page" &&
-            topic_id === link_topic_id && topic_page === link_topic_page) ||
-          (smp_target_blank === "topic" && topic_id === link_topic_id)) {
+            topic_id !== null && topic_page !== null &&
+            topic_id === l_topic_id &&
+            topic_page === l_topic_page &&
+            topic_print === l_topic_print) ||
+          (smp_target_blank === "topic" &&
+            topic_id !== null &&
+            topic_id === l_topic_id)) {
           link.removeAttribute("target");
         }
       }

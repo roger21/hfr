@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name          [HFR] Liens explicites mod_r21
-// @version       4.0.3
+// @version       4.1.0
 // @namespace     roger21.free.fr
 // @description   Remplace le texte des liens vers la racine du forum, les topics ou les catégories par le nom du forum, du topic ou de la catégorie avec la page.
 // @icon          data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAAilBMVEX%2F%2F%2F8AAADxjxvylSrzmzf5wYLzmjb%2F9er%2F%2Fv70nj32q1b5woT70qT82rT827b%2F%2B%2FjxkSHykybykyfylCjylCnzmDDzmjX0nTv1o0b1qFH2qVL2qlT3tGn4tmz4uHD4uXL5vHf83Lf83Lj937394MH%2B587%2B69f%2F8%2BX%2F8%2Bf%2F9On%2F9uz%2F%2BPH%2F%2BvT%2F%2FPmRE1AgAAAAwElEQVR42s1SyRbCIAysA7W2tdZ93%2Ff1%2F39PEtqDEt6rXnQOEMhAMkmC4E9QY9j9da1OkP%2BtTiBo1caOjGisDLRDANCk%2FVIHwwkBZGReh9avnGj2%2FWFg%2Feg5hD1bLZTwqdgU%2FlTSdrqZJWN%2FKImPOnGjiBJKhYqMvikxtlhLNTuz%2FgkxjmJRRza5mbcXpbz4zldLJ0lVEBY5nRL4CJx%2FMEfXE4L9j4Qr%2BZakpiandMpX6FO7%2FaPxxUTJI%2FsJ4cd4AoSOBgZnPvgtAAAAAElFTkSuQmCC
@@ -36,9 +36,13 @@ with this program. If not, see <https://www.gnu.org/licenses/agpl.txt>.
 
 */
 
-// $Rev: 5229 $
+// $Rev: 5246 $
 
 // historique :
+// 4.1.0 (22/12/2026) :
+// - ajout d'une gestion des mp
+// - correction de la gestion de la page en mode impression
+// - correction de la détection des liens nus
 // 4.0.3 (24/11/2026) :
 // - ajout de la gestion des listes de topics filtrées (jv et mobiles)
 // 4.0.2 (08/11/2026) :
@@ -229,7 +233,7 @@ const cat2id = {
   "Setietprojetsdistribues": "9",
 };
 
-const id2cat = {
+let id2cat = {
   "1": "Hardware",
   "16": "Hardware - Périphériques",
   "15": "Ordinateurs portables",
@@ -253,6 +257,7 @@ const id2cat = {
   "31": "Service client shop.hardware.fr",
   "9": "Seti et projets distribués",
 };
+id2cat["prive"] = "Messages privés";
 
 const id2caturl = {
   "1": "Hardware",
@@ -793,6 +798,7 @@ const id2scat = {
 
 const script_name = "[HFR] Liens explicites";
 const query_title = "#mesdiscussions table.main tr.fondForum2Title th.padding h3";
+const error_title = "[HFR] Liens explicites mod_r21 ERROR pas de title " + Date.now();
 
 /* ----------------------------- */
 /* fonctions d'analyse des liens */
@@ -825,7 +831,8 @@ function parse_hfr(p_url) {
         l_parsed_hfr.pseudo = l_params_url.get("spseudo") ?
           l_params_url.get("spseudo").replace(/\+/g, " ") : null;
         l_parsed_hfr.filter = l_params_url.get("filter") === "1";
-        l_parsed_hfr.print = l_params_url.get("print") === "1";
+        l_parsed_hfr.print = l_params_url.get("print") === "1" ? true : undefined;
+        l_parsed_hfr.mp = l_parsed_hfr.cat === "prive";
         l_parsed_hfr.ok = true;
       }
     }
@@ -872,7 +879,7 @@ function naked_link(p_link) {
     let l_parts = p_link.textContent.split(" [...] ");
     if((l_parts.length === 1 && l_href === l_parts[0]) ||
       (l_parts.length === 2 && l_href.indexOf(l_parts[0]) === 0 &&
-        l_href.indexOf(l_parts[1]) + l_parts[1].length === l_href.length)) {
+        l_href.lastIndexOf(l_parts[1]) + l_parts[1].length === l_href.length)) {
       return true;
     }
   }
@@ -922,7 +929,9 @@ for(let link of links) {
   let cat_text = " cat «\u202f" + id2cat[link_url.cat] + (link_url.scat ?
     " / " + id2scat[link_url.cat][link_url.scat] : "") + "\u202f»";
   // la page
-  if(link_url.topic === current_url.topic && link_url.page === current_url.page) {
+  if(link_url.topic === current_url.topic &&
+    link_url.page === current_url.page &&
+    link_url.print === current_url.print) {
     link_url.page = " cette page";
   }
   let page_text = link_url.page;
@@ -969,6 +978,9 @@ for(let link of links) {
       link.textContent = "Liste des sujets de la" + cat_text + page_text;
     }
   }
+  if(link_url.mp) {
+    link.setAttribute("hfr_liens_explicites_mp", "hfr_liens_explicites_mp");
+  }
 }
 
 // les liens à mettre à jour
@@ -979,20 +991,30 @@ let links_index = 0;
 // fonction de mise à jour du titre du topic dans le lien
 function update_title(p_link, p_title) {
   if(p_link.hasAttribute("hfr_liens_explicites_recherche")) {
+    let l_topic = "le topic";
+    if(p_link.hasAttribute("hfr_liens_explicites_mp")) {
+      l_topic = "le message privé";
+    }
     if(p_link.hasAttribute("hfr_liens_explicites_page")) {
-      p_link.textContent = "Recherche sur «\u202f" + p_title + "\u202f»" +
+      p_link.textContent = "Recherche sur " + l_topic +
+        " «\u202f" + p_title + "\u202f»" +
         p_link.getAttribute("hfr_liens_explicites_recherche") +
         p_link.getAttribute("hfr_liens_explicites_page");
     } else {
-      p_link.textContent = "Recherche filtrée sur «\u202f" + p_title + "\u202f»" +
+      p_link.textContent = "Recherche filtrée sur " + l_topic +
+        " «\u202f" + p_title + "\u202f»" +
         p_link.getAttribute("hfr_liens_explicites_recherche");
     }
   } else {
+    let l_topic = "Topic";
+    if(p_link.hasAttribute("hfr_liens_explicites_mp")) {
+      l_topic = "Message privé";
+    }
     if(p_link.hasAttribute("hfr_liens_explicites_print")) {
-      p_link.textContent = "Topic en mode impression «\u202f" + p_title + "\u202f»" +
+      p_link.textContent = l_topic + " en mode impression «\u202f" + p_title + "\u202f»" +
         p_link.getAttribute("hfr_liens_explicites_page");
     } else {
-      p_link.textContent = "Topic «\u202f" + p_title + "\u202f»" +
+      p_link.textContent = l_topic + " «\u202f" + p_title + "\u202f»" +
         p_link.getAttribute("hfr_liens_explicites_page");
     }
   }
@@ -1010,11 +1032,11 @@ function update_next() {
   const l_link_item = links_todo.item(links_index);
   if(l_link_item) {
     const l_link_topic = l_link_item.getAttribute("data-hfr-liens-explicites-topic");
-    if(typeof topic_titles[l_link_topic] === "undefined") {
+    const [l_cat, l_topic] = l_link_topic.split("_");
+    if(l_cat !== "prive" && typeof topic_titles[l_link_topic] === "undefined") {
       const l_last_call = Date.now();
       const l_wait_time = Math.max(call_delay - (l_last_call - last_call), 0);
       last_call = l_last_call;
-      const [l_cat, l_topic] = l_link_topic.split("_");
       const l_topic_url = "https://forum.hardware.fr/hfr/" + id2caturl[l_cat] +
         "/sujet_" + l_topic + "_1.htm";
       window.setTimeout(function() {
@@ -1027,15 +1049,24 @@ function update_next() {
         }).then(function(p_response) {
           let l_parser = new DOMParser();
           let l_document = l_parser.parseFromString(p_response, "text/html");
-          let l_title = l_document.documentElement.querySelector(query_title)
-            .textContent.trim();
+          let l_title = l_document.documentElement.querySelector(query_title);
+          if(l_title) {
+            l_title = l_title.textContent.trim();
 
-          // DEBUG
-          //console.log(script_name, "counter", ++counter, "index", links_index,
-          //  "FETCH", l_topic_url, l_link_topic, l_title);
+            // DEBUG
+            //console.log(script_name, "counter", ++counter, "index", links_index,
+            //  "FETCH", l_topic_url, l_link_topic, l_title);
 
-          topic_titles[l_link_topic] = l_title
-          update_title(l_link_item, l_title);
+            topic_titles[l_link_topic] = l_title;
+            update_title(l_link_item, l_title);
+          } else {
+
+            // DEBUG
+            //console.log(script_name, "counter", ++counter, "index", links_index,
+            //  "FETCH", l_topic_url, l_link_topic, error_title);
+
+            topic_titles[l_link_topic] = error_title;
+          }
           ++links_index;
           update_next();
         }).catch(function(p_error) {
@@ -1043,12 +1074,17 @@ function update_next() {
         });
       }, l_wait_time);
     } else {
+      if(l_cat === "prive" && typeof topic_titles[l_link_topic] === "undefined") {
+        topic_titles[l_link_topic] = error_title;
+      }
 
       // DEBUG
       //console.log(script_name, "index", links_index,
       //  l_link_topic, topic_titles[l_link_topic]);
 
-      update_title(l_link_item, topic_titles[l_link_topic]);
+      if(topic_titles[l_link_topic] !== error_title) {
+        update_title(l_link_item, topic_titles[l_link_topic]);
+      }
       ++links_index;
       update_next();
     }
